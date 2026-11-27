@@ -89,6 +89,12 @@ empattements, plus lisible pour des chiffres).
 - **Amélioration progressive** : la page est complète et au repos sans script ; le serveur rend toujours la valeur finale.
 - `prefers-reduced-motion` coupe tout mouvement.
 
+## Enveloppes et tri par banque
+
+- Carte **« Mes enveloppes »** sur l'écran du mois : matelas en premier, puis chaque enveloppe avec une barre fine « dépensé / prévu » et son reste. Enveloppe dépassée : barre et texte en argile, « X pris sur le matelas ».
+- Chaque poste porte une étiquette discrète **Facture** ou **Enveloppe** ; une enveloppe affiche « Dépensé … · reste … » à la place du champ Réel.
+- Bascule segmentée `.seg` **Par catégorie / Par banque** au-dessus des postes ; lien simple, marche sans script.
+
 ## Contraintes techniques
 
 - CSS simple, pas de dépendance, pas de service tiers.

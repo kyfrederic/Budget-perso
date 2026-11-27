@@ -13,6 +13,7 @@ from flask import current_app
 from . import db as dbmod
 from .auth import hash_password
 from .money import euros_to_cents, month_label
+from .rules import default_kind
 
 
 def _conn():
@@ -122,10 +123,11 @@ def load_modele(conn, user_id: int, data: dict) -> int:
             raise ValueError(f"Poste « {p['nom']} » : compte inconnu « {p['compte']} » (voir settings.toml).")
         cur = conn.execute(
             "INSERT INTO postes (user_id, name, account_id, category, debit_day, seasonal, contractual, "
-            "is_reserve, default_planned, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "is_reserve, default_planned, sort, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (user_id, p["nom"], accounts[p["compte"]], p.get("categorie", "besoins"), p.get("jour"),
              int(p.get("saisonnier", False)), int(p.get("contractuel", False)),
-             int(p.get("reserve", False)), euros_to_cents(p.get("montant", 0)), i),
+             int(p.get("reserve", False)), euros_to_cents(p.get("montant", 0)), i,
+             p.get("type") or default_kind(p["nom"], bool(p.get("reserve")))),
         )
         if "part_laetitia" in p:
             partner[cur.lastrowid] = euros_to_cents(p["part_laetitia"])

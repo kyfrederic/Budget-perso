@@ -9,7 +9,7 @@ from .rules import Line, Month, Unplanned
 LINE_SQL = """
 SELECT l.id AS line_id, l.planned, l.actual, l.info_partner,
        p.id AS poste_id, p.name, p.category, p.debit_day, p.seasonal, p.contractual,
-       p.is_reserve, a.name AS account
+       p.is_reserve, p.kind, a.name AS account
 FROM lines l
 JOIN postes p ON p.id = l.poste_id
 JOIN accounts a ON a.id = p.account_id
@@ -24,6 +24,7 @@ def _line(r) -> Line:
         actual=r["actual"], category=r["category"], debit_day=r["debit_day"],
         seasonal=bool(r["seasonal"]), contractual=bool(r["contractual"]),
         is_reserve=bool(r["is_reserve"]), info_partner=r["info_partner"], line_id=r["line_id"],
+        kind="enveloppe" if r["is_reserve"] else (r["kind"] or "facture"),
     )
 
 

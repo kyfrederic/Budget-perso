@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS postes (
     seasonal       INTEGER NOT NULL DEFAULT 0,
     contractual    INTEGER NOT NULL DEFAULT 0,
     is_reserve     INTEGER NOT NULL DEFAULT 0,
+    kind           TEXT NOT NULL DEFAULT 'facture' CHECK (kind IN ('facture','enveloppe')),
     default_planned INTEGER NOT NULL DEFAULT 0,
     active         INTEGER NOT NULL DEFAULT 1,
     sort           INTEGER NOT NULL DEFAULT 0

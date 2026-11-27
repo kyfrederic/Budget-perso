@@ -18,7 +18,7 @@ from flask import current_app, g
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 # À augmenter quand schema.sql change : le schéma (idempotent) est alors rejoué au démarrage.
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 def is_postgres(target: str) -> bool:
@@ -213,6 +213,12 @@ def _migrate(conn: Database) -> None:
     """Évolutions d'une base existante (CREATE TABLE IF NOT EXISTS n'ajoute pas de colonne)."""
     if "budget_fixed" not in _columns(conn, "months"):
         conn.execute("ALTER TABLE months ADD COLUMN budget_fixed INTEGER")
+    if "kind" not in _columns(conn, "postes"):
+        conn.execute("ALTER TABLE postes ADD COLUMN kind TEXT NOT NULL DEFAULT 'facture'")
+        from .rules import default_kind
+        for r in conn.execute("SELECT id, name, is_reserve FROM postes").fetchall():
+            if default_kind(r["name"], bool(r["is_reserve"])) == "enveloppe":
+                conn.execute("UPDATE postes SET kind = 'enveloppe' WHERE id = ?", (r["id"],))
     # Mois sans budget fixé : on part du total actuel de leurs postes.
     conn.execute(
         "UPDATE months SET budget_fixed = (SELECT COALESCE(SUM(planned), 0) FROM lines "

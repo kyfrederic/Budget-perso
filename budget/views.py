@@ -6,7 +6,7 @@ import re
 from datetime import date
 
 from flask import (Blueprint, Response, abort, current_app, flash, g, redirect, render_template,
-                   request, url_for)
+                   request, session, url_for)
 
 from . import receipt, rules, store
 from .db import get_db
@@ -130,6 +130,20 @@ def month(year: int, month: int):
             cat_groups.append({"key": key, "label": rules.CATEGORIES_LABEL[key], "lines": ls,
                                "total": total, "pct": total * 100 / budget_hors_matelas})
     reserve_lines = [l for l in ctx["m"].lines if l.is_reserve]
+    # Tri des postes : par catégorie ou par banque (choix mémorisé pour la session).
+    vue = request.args.get("vue")
+    if vue in ("categorie", "banque"):
+        session["vue"] = vue
+    vue = session.get("vue", "categorie")
+    bank_groups = []
+    for acc in settings().comptes:
+        ls = [l for l in ctx["m"].lines if l.account == acc.nom]
+        if ls:
+            ls.sort(key=lambda l: (l.is_reserve, l.is_envelope, l.name.casefold()))
+            bank_groups.append({"account": acc.nom, "lines": ls, "total": sum(l.planned for l in ls)})
+    # Enveloppes : matelas d'abord (son reste tient compte des dépassements), puis les autres.
+    envelopes = sorted((l for l in ctx["m"].lines if l.is_envelope and not l.is_reserve),
+                       key=lambda l: l.name.casefold())
     done = store.transfers_done(db, row["id"])
     # Ce que je dois : reste dû de chaque crédit au mois affiché (dernier solde connu).
     debts = [
@@ -141,11 +155,18 @@ def month(year: int, month: int):
     month_delta = sum(d["delta"] for d in debts if d["delta"] and d["balance"] > 0)
     state = _transfer_state(ctx["summary"], row["salary_net"], done)
     progress = [l for l in ctx["m"].lines if l.diff is not None]
+    purchases = store.purchases(db, row["id"])
+    # Achats groupés par enveloppe, le matelas (sans poste) en premier.
+    purchase_groups: dict[str, list] = {}
+    for pu in sorted(purchases, key=lambda pu: (pu["poste"] is not None, pu["poste"] or "")):
+        purchase_groups.setdefault(pu["poste"] or "", []).append(pu)
     return render_template(
         "month.html", **ctx, cat_groups=cat_groups, reserve_lines=reserve_lines, cheques=cheques,
+        vue=vue, bank_groups=bank_groups, envelopes=envelopes,
         done=done, **state,
         debts=debts, debt_total=sum(max(d["balance"], 0) for d in debts), debt_delta=month_delta,
-        purchases=store.purchases(db, row["id"]),
+        purchases=purchases,
+        purchase_groups=purchase_groups,
         stays=[v for v in ctx["summary"].virements if v.kind == "reste"],
         progress=sorted(progress, key=lambda l: -(l.actual / l.planned if l.planned else 9)),
         reserve_account=next((l.account for l in ctx["m"].lines if l.is_reserve), None),
@@ -180,7 +201,12 @@ def month_save(year: int, month: int):
         if f"planned_{key}" not in request.form:
             continue
         planned = _amount(f"planned_{key}", l.name) or 0
-        actual = None if l.is_reserve else _amount(f"actual_{key}", l.name)
+        if l.is_reserve:
+            actual = None
+        elif f"actual_{key}" in request.form:
+            actual = _amount(f"actual_{key}", l.name)
+        else:
+            actual = l.actual            # enveloppe : son réel vient des achats, on n'y touche pas
         partner = _amount(f"partner_{key}", l.name)
         db.execute(
             "UPDATE lines SET planned = ?, actual = ?, info_partner = ? WHERE id = ? AND month_id = ?",
@@ -350,7 +376,8 @@ def purchase(year: int, month: int):
     row = _month_or_404(year, month)
     db = get_db()
     m = store.load_month(db, row)
-    lines = [l for l in m.lines if not l.is_reserve]
+    # Un achat se fait dans une enveloppe (le matelas en est une) ; les factures n'y passent pas.
+    lines = [l for l in m.lines if l.is_envelope and not l.is_reserve]
     if request.method == "POST":
         label = request.form.get("label", "").strip()[:120]
         amount = _amount("amount", "montant", required=True)
@@ -361,7 +388,7 @@ def purchase(year: int, month: int):
         if target != "matelas":
             poste_id = next((l.poste_id for l in lines if f"poste:{l.poste_id}" == target), None)
             if poste_id is None:
-                abort(400, "Poste inconnu pour ce mois.")
+                abort(400, "Enveloppe inconnue pour ce mois.")
         token = request.form.get("photo") or None
         if token and not store.photo_exists(db, token):
             token = None
@@ -618,9 +645,13 @@ def _poste_form() -> dict:
         abort(400, "Compte inconnu.")
     if day is not None and not (1 <= day <= 31):
         abort(400, "Le jour de prélèvement doit être entre 1 et 31.")
+    kind = request.form.get("kind", "facture")
+    if kind not in rules.KINDS:
+        abort(400, "Type de poste inconnu.")
     return {
         "name": name, "account_id": account_id, "category": category, "debit_day": day,
         "seasonal": int("seasonal" in request.form), "contractual": int("contractual" in request.form),
+        "kind": kind,
     }
 
 
@@ -631,10 +662,10 @@ def postes():
         f = _poste_form()
         planned = _amount("planned", "montant prévu") or 0
         cur = db.execute(
-            "INSERT INTO postes (user_id, name, account_id, category, debit_day, seasonal, contractual, default_planned) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO postes (user_id, name, account_id, category, debit_day, seasonal, contractual, "
+            "default_planned, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (g.user_id, f["name"], f["account_id"], f["category"], f["debit_day"], f["seasonal"],
-             f["contractual"], planned),
+             f["contractual"], planned, f["kind"]),
         )
         latest = store.latest_month(db, g.user_id)
         if latest:
@@ -663,9 +694,9 @@ def poste_update(poste_id: int):
     active = int("active" in request.form) if not p["is_reserve"] else 1
     db.execute(
         "UPDATE postes SET name = ?, account_id = ?, category = ?, debit_day = ?, seasonal = ?, "
-        "contractual = ?, active = ? WHERE id = ?",
+        "contractual = ?, active = ?, kind = ? WHERE id = ?",
         (f["name"], f["account_id"], f["category"], f["debit_day"], f["seasonal"], f["contractual"],
-         active, poste_id),
+         active, "enveloppe" if p["is_reserve"] else f["kind"], poste_id),
     )
     message = f"Poste « {f['name']} » mis à jour."
     latest = store.latest_month(db, g.user_id)

@@ -29,17 +29,18 @@
     <label>Date <input type="date" name="bought_on" id="bought_on" value="{{ bought_on }}"></label>
   </div>
   <label>Libellé <input name="label" id="label" required maxlength="120" placeholder="Resto, cadeau, réparation…" value="{{ label }}"></label>
-  <label>Payé avec
+  <label>Payé avec quelle enveloppe ?
     <select name="target" id="target">
-      <option value="matelas">Matelas (imprévu) — il reste {{ summary.matelas_rest|eur(decimales=False) }}</option>
+      <option value="matelas">Matelas — reste {{ summary.matelas_rest|eur(decimales=False) }}</option>
       {% for account, lines in groups.items() %}
       <optgroup label="{{ account }}">
-        {% for l in lines %}<option value="poste:{{ l.poste_id }}">{{ l.name }} — {{ (l.actual or 0)|eur(decimales=False) }} sur {{ l.planned|eur(decimales=False) }}</option>{% endfor %}
+        {% for l in lines %}<option value="poste:{{ l.poste_id }}">{{ l.name }} — reste {{ l.envelope_left|eur(decimales=False) }}</option>{% endfor %}
       </optgroup>
       {% endfor %}
     </select>
+    <small class="muted">Seules les enveloppes reçoivent des achats ; les factures sont payées telles quelles.</small>
   </label>
-  <label class="check-line"><input type="checkbox" name="besoin" id="besoin"> C'est un besoin (réparation, santé…) et non une envie <span class="muted small">— ne compte que pour un imprévu</span></label>
+  <label class="check-line"><input type="checkbox" name="besoin" id="besoin"> C'est un besoin (réparation, santé…) et non une envie <span class="muted small">— pour un achat sur le matelas</span></label>
   <div class="actions">
     <button class="primary">Enregistrer l'achat</button>
     <a class="btn" href="{{ url_for('views.month', year=m.year, month=m.month) }}">Annuler</a>

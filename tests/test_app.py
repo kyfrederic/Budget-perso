@@ -427,3 +427,54 @@ def test_migration_budget_fixe(tmp_path, monkeypatch):
     create_app({"TESTING": True, "SECRET_KEY": "t"})
     conn = sq.connect(app.config["DATABASE"])
     assert conn.execute("SELECT budget_fixed FROM months").fetchone()[0] == 12345
+
+
+def test_factures_et_enveloppes(app, client):
+    seed(app)
+    t = login(client)
+    kinds = {r["name"]: r["kind"] for r in q(app, "SELECT name, kind FROM postes")}
+    assert kinds["Nourriture"] == "enveloppe" and kinds["Réserve (matelas)"] == "enveloppe"
+    assert kinds["Emprunt immobilier"] == "facture"
+    import html
+    # « Payé avec » ne propose que les enveloppes.
+    page = html.unescape(client.get("/mois/2026/10/achat").get_data(as_text=True))
+    ids = {r["name"]: r["id"] for r in q(app, "SELECT id, name FROM postes")}
+    assert f'value="poste:{ids["Nourriture"]}"' in page and f'value="poste:{ids["Emprunt immobilier"]}"' not in page
+    assert client.post("/mois/2026/10/achat", data={"csrf": t, "label": "x", "amount": "5",
+                       "target": f"poste:{ids['Emprunt immobilier']}"}).status_code == 400
+    # Un achat débite l'enveloppe, pas le budget du mois.
+    avant = html.unescape(client.get("/mois/2026/10").get_data(as_text=True))
+    client.post("/mois/2026/10/achat", data={"csrf": t, "label": "Courses", "amount": "82", "target": f"poste:{ids['Nourriture']}"})
+    client.post("/mois/2026/10/achat", data={"csrf": t, "label": "Resto", "amount": "30", "target": "matelas"})
+    page = html.unescape(client.get("/mois/2026/10").get_data(as_text=True))
+    assert "Mes enveloppes" in page and "318 €" in page
+    achats = page[page.index('id="achats"'):]
+    assert achats.index("Matelas") < achats.index("Nourriture")
+    budget = lambda html_: html_[html_.index("budget-fact"):html_.index("budget-fact") + 600]
+    assert budget(page).split("dépensé")[1][:30] == budget(avant).split("dépensé")[1][:30]
+    # Enregistrer la saisie ne remet pas à zéro les achats de l'enveloppe.
+    rows = q(app, "SELECT l.id, l.planned FROM lines l")
+    data = {"csrf": t, "salary_net": "3200"}
+    for r in rows:
+        data[f"planned_{r['id']}"] = str(r["planned"] / 100).replace(".", ",")
+    client.post("/mois/2026/10", data=data)
+    assert q(app, "SELECT actual FROM lines WHERE poste_id = ?", ids["Nourriture"])[0]["actual"] == 8200
+    # Changer le type d'un poste.
+    acc = q(app, "SELECT account_id FROM postes WHERE id = ?", ids["Carburant"])[0]["account_id"]
+    client.post(f"/postes/{ids['Carburant']}", data={"csrf": t, "name": "Carburant", "account_id": acc,
+                                                     "category": "besoins", "kind": "enveloppe", "active": "on"})
+    assert q(app, "SELECT kind FROM postes WHERE id = ?", ids["Carburant"])[0]["kind"] == "enveloppe"
+
+
+def test_tri_par_banque(app, client):
+    seed(app)
+    login(client)
+    import html
+    page = html.unescape(client.get("/mois/2026/10?vue=banque").get_data(as_text=True))
+    saisie = page[page.index("Saisie du mois"):]
+    assert saisie.index("Boursorama") < saisie.index("Électricité") < saisie.index("Compte joint")
+    # Le choix est mémorisé.
+    page = html.unescape(client.get("/mois/2026/10").get_data(as_text=True))
+    assert 'href="?vue=banque#mois" aria-current="true"' in page
+    page = html.unescape(client.get("/mois/2026/10?vue=categorie").get_data(as_text=True))
+    assert "cat-besoins" in page[page.index("Saisie du mois"):]

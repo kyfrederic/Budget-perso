@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .money import MOIS_FR, euros_to_cents, month_index
+from .rules import default_kind
 
 ROWS = list(range(4, 21)) + list(range(30, 58))
 COMMON_ROWS = range(4, 21)
@@ -270,9 +271,9 @@ def apply(conn, user_id: int, months: list[MonthFile], postes: dict[str, PosteSp
     for i, (k, s) in enumerate(postes.items()):
         cur = conn.execute(
             "INSERT INTO postes (user_id, name, account_id, category, seasonal, contractual, is_reserve, "
-            "default_planned, active, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "default_planned, active, sort, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (user_id, s.name, accounts[s.account], s.category, int(s.seasonal), int(s.contractual),
-             int(s.is_reserve), latest.get(k, 0), int(s.active), i),
+             int(s.is_reserve), latest.get(k, 0), int(s.active), i, default_kind(s.name, s.is_reserve)),
         )
         ids[k] = cur.lastrowid
     credit_ids: dict[str, int] = {}

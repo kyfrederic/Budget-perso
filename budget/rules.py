@@ -12,6 +12,20 @@ from .settings import Settings
 
 CATEGORIES = ("besoins", "envies", "epargne")
 CATEGORIES_LABEL = {"besoins": "Charges fixes", "envies": "Envies", "epargne": "Épargne"}
+KINDS = ("facture", "enveloppe")
+KINDS_LABEL = {"facture": "Facture", "enveloppe": "Enveloppe"}
+# Postes rangés d'office en enveloppes (classement validé par Fred le 2026-11-27) ; le reste = factures.
+DEFAULT_ENVELOPES = {
+    "nourriture", "nourriture boulot", "argent de poche", "argent de poche (revolut)", "carburant",
+    "cadeaux", "vacances", "vetements", "imprevu voiture", "cantine du boulot",
+}
+
+
+def default_kind(name: str, is_reserve: bool = False) -> str:
+    import unicodedata
+    k = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode().casefold().strip()
+    k = " ".join(k.split())
+    return "enveloppe" if is_reserve or k in DEFAULT_ENVELOPES else "facture"
 
 
 @dataclass
@@ -28,6 +42,21 @@ class Line:
     is_reserve: bool = False
     info_partner: int | None = None
     line_id: int | None = None
+    kind: str = "facture"          # facture : payée telle quelle ; enveloppe : achats dedans
+
+    @property
+    def is_envelope(self) -> bool:
+        return self.kind == "enveloppe" or self.is_reserve
+
+    @property
+    def envelope_spent(self) -> int:
+        """Achats notés dans l'enveloppe."""
+        return self.actual or 0
+
+    @property
+    def envelope_left(self) -> int:
+        """Reste de l'enveloppe (négatif si dépassée : le surplus est pris sur le matelas)."""
+        return self.planned - self.envelope_spent
 
     @property
     def effective(self) -> int:
@@ -99,8 +128,8 @@ class Summary:
     savings_counted: bool = True   # False tant que le mois est en cours (économies pas encore acquises)
     matelas_saved: bool = False    # reste du matelas viré au Livret A (virement de fin de mois coché)
     planned_total: int = 0         # somme des prévus des postes (peut s'écarter du budget fixé)
-    spent: int = 0                 # dépenses du mois : postes (réel sinon prévu) + imprévus
-    budget_gap: int = 0            # budget fixé − dépenses : > 0 reste, < 0 dépassement
+    spent: int = 0                 # engagé : postes prévus (matelas compris) + dépassement du matelas
+    budget_gap: int = 0            # budget fixé − engagé : > 0 reste, < 0 dépassement
 
     @property
     def complete(self) -> bool:
@@ -124,7 +153,9 @@ def summarize(month: Month, settings: Settings) -> Summary:
     to_savings_end = max(0, rest)
     deficit = max(0, -rest)
 
-    spent = sum(l.effective for l in normal) + unplanned
+    # Tout le budget prévu est engagé dès le départ (factures + enveloppes, matelas compris) ;
+    # un achat ne débite que son enveloppe. Seul ce qui dépasse le matelas sort du budget.
+    spent = planned_total + deficit
     epargne_debut = None if month.salary_net is None else month.salary_net - total
     epargne_postes = sum(l.planned for l in normal if l.category == "epargne")
     saved = to_savings_end if month.matelas_saved else 0
@@ -196,8 +227,10 @@ def split_503020(month: Month, summary: Summary, settings: Settings) -> list[dic
     """
     montants = dict.fromkeys(CATEGORIES, 0)
     for l in month.lines:
-        if not l.is_reserve:
-            montants[l.category] += l.effective
+        if l.is_reserve:
+            continue
+        # Une enveloppe compte à son prévu (réservé), ou à ses achats si elle est dépassée.
+        montants[l.category] += max(l.planned, l.envelope_spent) if l.is_envelope else l.effective
     for u in month.unplanned:
         montants[u.category] += u.amount
     if summary.matelas_saved:
@@ -509,7 +542,7 @@ def analysis_notes(
 
 
 __all__ = [
-    "CATEGORIES", "CATEGORIES_LABEL", "Line", "Month", "Proposal", "Summary", "Unplanned", "Virement",
+    "CATEGORIES", "CATEGORIES_LABEL", "KINDS", "KINDS_LABEL", "default_kind", "Line", "Month", "Proposal", "Summary", "Unplanned", "Virement",
     "analysis_notes", "compute_proposals", "credit_status", "round_to", "seasonal_alerts",
     "split_503020", "summarize", "MOIS_FR",
 ]

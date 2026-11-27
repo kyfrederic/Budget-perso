@@ -224,6 +224,18 @@ L'onglet « Orthodontie » d'Excel est un exemple de projet d'achat ; une télé
 | Budget du mois | **Fixé en début de mois** (`months.budget_fixed`, total des postes à la création ou du fichier Excel) et **ne suit plus les postes**. L'épargne du mois = salaire − budget fixé. Il ne change que par le champ « Budget fixé » de la saisie. |
 | Écart au budget | Dépenses du mois (postes au réel sinon au prévu + imprévus) comparées au budget fixé : **« −50 € » en rouge** en cas de dépassement, **« +4 € » en vert** s'il reste, coche si pile. Le rouge sert donc aussi au dépassement du budget. |
 
+### Décisions du 2026-11-27 (factures, enveloppes, tri par banque)
+
+| Sujet | Décision |
+|---|---|
+| Matelas | Retiré du budget **dès le départ**, comme toute dépense. Un dépassement est une dépense dans l'enveloppe matelas. |
+| Facture / enveloppe | Chaque poste est l'un ou l'autre (`postes.kind`). **Facture** : payée telle quelle (réel = prévu, différence prise sur le matelas). **Enveloppe** : somme réservée où l'on note ses achats ; seule l'enveloppe est débitée, le **dépensé du mois ne bouge pas**. Dépassement d'une enveloppe → pris sur le matelas. |
+| Classement de départ | Enveloppes : Nourriture, Nourriture boulot, Argent de poche, Carburant, Cadeaux, Vacances, Vêtements, Imprévu voiture, Matelas. Le reste : factures. Modifiable dans l'écran Postes. |
+| Achats | « Payé avec » ne propose que les enveloppes (matelas en premier). Achats du mois groupés par enveloppe. |
+| Dépensé du mois | Somme des prévus (matelas compris) + ce qui dépasse le matelas. Écart au budget fixé calculé dessus. |
+| Tri des postes | Bascule **Par catégorie / Par banque** (total par banque), choix mémorisé. |
+| 50-30-20 | Une enveloppe compte pour son prévu, ou ses achats si elle est dépassée. |
+
 ## 13 ter. État de la V1
 
 - Stack : Flask + SQLite + pages côté serveur (voir `README.md` pour lancer, configurer et déployer).

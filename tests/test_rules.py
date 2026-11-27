@@ -305,17 +305,42 @@ def test_budget_fixe_ne_suit_pas_les_postes(settings):
 
 
 def test_ecart_au_budget(settings):
-    # Sans réel ni imprévu : dépenses = postes hors matelas → il reste le matelas.
+    # Tout le budget prévu est engagé dès le départ, matelas compris : pile dans le budget.
     m = mois(); m.budget_fixed = E(2410)
     s = summarize(m, settings)
-    assert s.spent == E(1910) and s.budget_gap == E(500)
-    # Dépassement : 2 410 € de budget, 2 460 € dépensés.
-    m = mois(Nourriture=950); m.budget_fixed = E(2410)
-    s = summarize(m, settings)
-    assert s.budget_gap == E(-50)
-    # Pile dans le budget.
+    assert s.spent == E(2410) and s.budget_gap == 0
+    # Un dépassement absorbé par le matelas ne change rien au total…
     m = mois(Nourriture=900); m.budget_fixed = E(2410)
     assert summarize(m, settings).budget_gap == 0
+    # …seul ce qui dépasse le matelas sort du budget : 600 € de dépassement pour 500 € de matelas.
+    m = mois(Nourriture=950, Électricité=200); m.budget_fixed = E(2410)
+    s = summarize(m, settings)
+    assert s.deficit == E(100) and s.budget_gap == E(-100)
+    # Postes prévus sous le budget fixé : il reste la différence.
+    m = mois(); m.budget_fixed = E(2414)
+    assert summarize(m, settings).budget_gap == E(4)
+
+
+def test_achat_dans_une_enveloppe(settings):
+    m = mois()
+    by = {l.name: l for l in m.lines}
+    by["Nourriture"].kind = "enveloppe"
+    m.budget_fixed = E(2410)
+    by["Nourriture"].actual = E(82)               # 82 € d'achats notés dans l'enveloppe
+    m.closed = False
+    s = summarize(m, settings)
+    assert by["Nourriture"].envelope_left == E(318)
+    assert s.spent == E(2410) and s.matelas_rest == E(500)   # le total et le matelas ne bougent pas
+    by["Nourriture"].actual = E(415)               # enveloppe dépassée de 15 €
+    s = summarize(m, settings)
+    assert by["Nourriture"].envelope_left == E(-15) and s.matelas_rest == E(485)
+
+
+def test_classement_par_defaut():
+    from budget.rules import default_kind
+    assert default_kind("Nourriture") == "enveloppe" and default_kind("Vêtements") == "enveloppe"
+    assert default_kind("Argent de poche (Revolut)") == "enveloppe"
+    assert default_kind("Emprunt immobilier") == "facture" and default_kind("Reserve", True) == "enveloppe"
 
 
 def test_sans_budget_fixe_on_prend_les_prevus(settings):

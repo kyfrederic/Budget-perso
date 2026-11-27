@@ -63,6 +63,33 @@
   {% endif %}
 </p>
 
+{# ---- Mes enveloppes ---- #}
+{% if envelopes or summary.reserve %}
+<section class="card envelopes" id="enveloppes">
+  <h2>Mes enveloppes <span class="count">ce qu'il reste à dépenser</span></h2>
+  <ul class="env-list">
+    {% if summary.reserve %}
+    {% set left = summary.matelas_rest %}
+    <li class="env matelas {% if left <= 0 %}empty{% endif %}">
+      <div class="env-top"><span class="env-name"><span class="cat-mark"></span>Matelas</span>
+        <span class="env-left {% if left < 0 %}over{% endif %}">{{ left|eur(decimales=False) }}</span></div>
+      {% set used = [[summary.reserve - left, 0]|max, summary.reserve]|min %}
+      <progress class="bar thin {% if left <= 0 %}over{% endif %}" max="{{ [summary.reserve, 1]|max }}" value="{{ used }}" data-bar aria-label="Matelas utilisé">{{ used|eur }}</progress>
+      <small>{{ (summary.reserve - left)|eur(decimales=False) if left < summary.reserve else '0 €' }} utilisés sur {{ summary.reserve|eur(decimales=False) }}{% if summary.overruns %} · dont {{ summary.overruns|eur(decimales=False) }} d'ajustements{% endif %}</small>
+    </li>
+    {% endif %}
+    {% for l in envelopes %}
+    <li class="env {% if l.envelope_left < 0 %}over-env{% endif %}">
+      <div class="env-top"><span class="env-name"><span class="dot {{ account_class(l.account) }}"></span>{{ l.name }}</span>
+        <span class="env-left">{% if l.envelope_left >= 0 %}{{ l.envelope_left|eur(decimales=False) }}{% else %}0 €{% endif %}</span></div>
+      <progress class="bar thin {% if l.envelope_left < 0 %}over{% endif %}" max="{{ [l.planned, 1]|max }}" value="{{ [l.envelope_spent, l.planned]|min }}" data-bar aria-label="Dépensé dans {{ l.name }}">{{ l.envelope_spent|eur }}</progress>
+      <small>{{ l.envelope_spent|eur(decimales=False) }} dépensés sur {{ l.planned|eur(decimales=False) }}{% if l.envelope_left < 0 %} · <b>{{ (-l.envelope_left)|eur(decimales=False) }} pris sur le matelas</b>{% endif %}</small>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 {# ---- Ce qui demande ton attention ---- #}
 {% if summary.epargne_debut is not none and summary.epargne_debut < 0 %}
 <p class="note alert">Le budget dépasse le salaire de {{ (-summary.epargne_debut)|eur }}.</p>
@@ -110,18 +137,15 @@
   </form>
 </li>
 {% endmacro %}
-{% set imprevus = purchases|selectattr('poste_id', 'none')|list %}
-{% set sur_postes = purchases|rejectattr('poste_id', 'none')|list %}
 <section class="card" id="achats">
-  <h2>Imprévus payés avec le matelas <span class="count">{% if imprevus %}{{ summary.unplanned|eur }}{% else %}aucun{% endif %}</span></h2>
-  {% if imprevus %}
-  <ul class="achats">{% for pu in imprevus %}{{ achat(pu) }}{% endfor %}</ul>
+  <h2>Achats du mois <span class="count">{% if purchases %}{{ purchases|sum(attribute='amount')|eur }}{% else %}aucun{% endif %}</span></h2>
+  {% if purchases %}
+  {% for name, items in purchase_groups.items() %}
+  <p class="sub-cat"><span class="cat-mark {{ '' if name else 'matelas-mark' }}"></span>{{ name or 'Matelas' }} <span class="muted">· {{ items|sum(attribute='amount')|eur(decimales=False) }}</span></p>
+  <ul class="achats">{% for pu in items %}{{ achat(pu) }}{% endfor %}</ul>
+  {% endfor %}
   {% else %}
-  <p class="muted">Un resto, un achat qui n'était pas prévu ? Ajoute-le : il sera pris sur le matelas.</p>
-  {% endif %}
-  {% if sur_postes %}
-  <h2 class="sub">Achats notés sur un poste <span class="count">{{ sur_postes|sum(attribute='amount')|eur }}</span></h2>
-  <ul class="achats">{% for pu in sur_postes %}{{ achat(pu) }}{% endfor %}</ul>
+  <p class="muted">Un achat dans une enveloppe (courses, vêtements, resto pris sur le matelas…) ? Ajoute-le : seule son enveloppe est débitée.</p>
   {% endif %}
 </section>
 
@@ -205,13 +229,20 @@
   <p class="note calm">Postes prévus : {{ summary.planned_total|eur(decimales=False) }}, soit {{ (summary.planned_total - summary.total_budget)|abs|eur(decimales=False) }} {{ 'au-dessus' if summary.planned_total > summary.total_budget else 'en dessous' }} du budget fixé.</p>
   {% endif %}
 
-  <h2>Postes</h2>
+  <div class="postes-head">
+    <h2>Postes</h2>
+    <nav class="seg" aria-label="Trier les postes">
+      <a href="?vue=categorie#mois" {% if vue != 'banque' %}aria-current="true"{% endif %}>Par catégorie</a>
+      <a href="?vue=banque#mois" {% if vue == 'banque' %}aria-current="true"{% endif %}>Par banque</a>
+    </nav>
+  </div>
   <div class="lines">
     <div class="line head"><span>Poste</span><span>Prévu</span><span title="Vide = égal au prévu">Réel</span><span>Écart</span><span title="Pour information, jamais additionné">Part Laetitia</span><span></span></div>
     {% macro poste_line(l) %}
     <div class="line">
       <span class="name">{{ l.name }}
         <small class="bank {{ account_class(l.account) }}"><span class="dot"></span>{{ l.account }}{% if l.debit_day %} · le {{ l.debit_day }}{% endif %}</small>
+        <span class="badge kind-{{ l.kind }}">{{ 'Enveloppe' if l.is_envelope else 'Facture' }}</span>
         {% if l.seasonal %}<span class="badge">saisonnier</span>{% endif %}
         {% if l.contractual %}<span class="badge">contractuel</span>{% endif %}
       </span>
@@ -219,6 +250,11 @@
       {% if l.is_reserve %}
       <span class="computed"><span class="lbl">Reste</span>{{ summary.matelas_rest|eur }}</span>
       <span></span><span></span><span></span>
+      {% elif l.is_envelope %}
+      <span class="computed env-computed"><span class="lbl">Dépensé</span>{{ l.envelope_spent|eur(decimales=False) }}<small>reste {{ l.envelope_left|eur(decimales=False) }}</small></span>
+      <span class="diff {% if l.envelope_left < 0 %}over{% endif %}">{% if l.envelope_left < 0 %}{{ (-l.envelope_left)|eur(signe=True) }}{% endif %}</span>
+      <label class="partner"><span class="lbl">Laetitia</span><input name="partner_{{ l.line_id }}" inputmode="decimal" value="{{ l.info_partner|saisie }}" aria-label="Part de Laetitia {{ l.name }}"></label>
+      <button class="link rm" formaction="{{ url_for('views.line_remove', year=m.year, month=m.month, line_id=l.line_id) }}" formnovalidate title="Retirer ce poste de ce mois" aria-label="Retirer {{ l.name }} de ce mois">{{ icon('retirer', 18) }}</button>
       {% else %}
       <label class="c-actual"><span class="lbl">Réel</span><input name="actual_{{ l.line_id }}" inputmode="decimal" value="{{ l.actual|saisie }}" placeholder="{{ l.planned|saisie }}" title="Laisse vide si le réel est égal au prévu" aria-label="Réel {{ l.name }}"></label>
       <span class="diff {% if l.diff and l.diff > 0 %}over{% elif l.diff and l.diff < 0 %}under{% endif %}">{% if l.diff is not none %}{{ l.diff|eur(signe=True) }}{% endif %}</span>
@@ -227,6 +263,12 @@
       {% endif %}
     </div>
     {% endmacro %}
+    {% if vue == 'banque' %}
+    {% for grp in bank_groups %}
+    <div class="group {{ account_class(grp.account) }}"><span class="dot"></span>{{ grp.account }}<b>{{ grp.total|eur }}</b></div>
+    {% for l in grp.lines %}{{ poste_line(l) }}{% endfor %}
+    {% endfor %}
+    {% else %}
     {% for grp in cat_groups %}
     <div class="group cat-{{ grp.key }}"><span class="cat-mark"></span>{{ grp.label }} <small class="muted">{{ '%.0f'|format(grp.pct) }} % du budget</small><b>{{ grp.total|eur }}</b></div>
     {% for l in grp.lines %}{{ poste_line(l) }}{% endfor %}
@@ -235,7 +277,8 @@
     <div class="group cat-matelas"><span class="cat-mark"></span>Matelas <small class="muted">pour les imprévus et les dépassements</small><b>{{ reserve_lines|sum(attribute='planned')|eur }}</b></div>
     {% for l in reserve_lines %}{{ poste_line(l) }}{% endfor %}
     {% endif %}
-    <div class="line total"><span>Total</span><span>{{ summary.total_budget|eur }}</span><span></span><span></span><span></span><span></span></div>
+    {% endif %}
+    <div class="line total"><span>Total prévu</span><span>{{ summary.planned_total|eur }}</span><span></span><span></span><span></span><span></span></div>
   </div>
   <label>Notes du mois <textarea name="notes" rows="2">{{ row.notes }}</textarea></label>
   <div class="sticky"><button class="primary">Enregistrer</button></div>
